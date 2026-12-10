@@ -6,8 +6,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.AsyncTask;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonObject;
+import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.io.*;
 import java.net.HttpURLConnection;
@@ -87,10 +87,19 @@ public class BotUploader {
 		
 		@Override
 		protected void onPostExecute(String result) {
-			if (result != null) {
+			
+			if (uploadListener == null) {
+				return;
+			}
+			
+			if (result != null && !result.isEmpty()) {
 				uploadListener.onSuccess(result, originalPath);
 			} else {
-				uploadListener.onError(errorMsg);
+				uploadListener.onError(
+				errorMsg.isEmpty()
+				? "Photo upload failed"
+				: errorMsg
+				);
 			}
 		}
 		
@@ -198,83 +207,140 @@ public class BotUploader {
 			return result.toString();
 		}
 		/*
+private String parseFileUrl(String jsonResponse) {
+try {
+JsonObject json = new Gson().fromJson(jsonResponse, JsonObject.class);
+
+if (json.get("ok").getAsBoolean()) {
+
+String fileId = json.getAsJsonObject("result")
+.getAsJsonObject("document")
+.get("file_id").getAsString();
+
+return getFileUrl(botToken, fileId);
+}
+
+} catch (Exception e) {
+errorMsg = "Parse error: " + e.getMessage();
+}
+return null;
+}
+*/		
 		private String parseFileUrl(String jsonResponse) {
 			try {
-				JsonObject json = new Gson().fromJson(jsonResponse, JsonObject.class);
-				
-				if (json.get("ok").getAsBoolean()) {
-					
-					String fileId = json.getAsJsonObject("result")
-					.getAsJsonObject("document")
-					.get("file_id").getAsString();
-					
-					return getFileUrl(botToken, fileId);
+				if (jsonResponse == null || jsonResponse.isEmpty()) {
+					errorMsg = "Empty Telegram response";
+					return null;
 				}
 				
-			} catch (Exception e) {
-				errorMsg = "Parse error: " + e.getMessage();
-			}
-			return null;
-		}
-		*/
-		private String parseFileUrl(String jsonResponse) {
-			try {
-				JsonObject json = new Gson().fromJson(jsonResponse, JsonObject.class);
+				JSONObject json = new JSONObject(jsonResponse);
 				
-				if (json.get("ok").getAsBoolean()) {
-					
-					com.google.gson.JsonArray photos = json.getAsJsonObject("result").getAsJsonArray("photo");
-					
-					int lastIndex = photos.size() - 1;
-					
-					String fileId = photos.get(lastIndex)
-					.getAsJsonObject()
-					.get("file_id").getAsString();
-					
-					return getFileUrl(botToken, fileId);
+				if (!json.optBoolean("ok", false)) {
+					errorMsg = "Telegram API error: " +
+					json.optString("description", "Unknown error");
+					return null;
 				}
 				
+				JSONObject result = json.optJSONObject("result");
+				
+				if (result == null) {
+					errorMsg = "Missing result in response";
+					return null;
+				}
+				
+				JSONArray photos = result.optJSONArray("photo");
+				
+				if (photos == null || photos.length() == 0) {
+					errorMsg = "No photo found in Telegram response";
+					return null;
+				}
+				
+				JSONObject photo = photos.optJSONObject(photos.length() - 1);
+				
+				if (photo == null) {
+					errorMsg = "Invalid photo response";
+					return null;
+				}
+				
+				String fileId = photo.optString("file_id", "");
+				
+				if (fileId.isEmpty()) {
+					errorMsg = "Telegram file_id missing";
+					return null;
+				}
+				
+				return getFileUrl(botToken, fileId);
+				
 			} catch (Exception e) {
-				errorMsg = "Parse error: " + e.getMessage();
+				errorMsg = "Photo parse error: " + e.toString();
+				return null;
 			}
-			return null;
 		}
 		
 		private String getFileUrl(String botToken, String fileId) {
+			HttpURLConnection conn = null;
+			
 			try {
-				String apiUrl = "https://api.telegram.org/bot" + botToken + "/getFile?file_id=" + fileId;
+				String apiUrl = "https://api.telegram.org/bot"
+				+ botToken + "/getFile?file_id=" + fileId;
 				
-				java.net.URL url = new java.net.URL(apiUrl);
-				java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+				URL url = new URL(apiUrl);
+				
+				conn = (HttpURLConnection) url.openConnection();
 				conn.setRequestMethod("GET");
+				conn.setConnectTimeout(15000);
+				conn.setReadTimeout(15000);
 				
-				java.io.BufferedReader reader = new java.io.BufferedReader(
-				new java.io.InputStreamReader(conn.getInputStream())
-				);
+				int responseCode = conn.getResponseCode();
 				
-				StringBuilder response = new StringBuilder();
-				String line;
+				InputStream stream = responseCode >= 200 &&
+				responseCode < 300
+				? conn.getInputStream()
+				: conn.getErrorStream();
 				
-				while ((line = reader.readLine()) != null) {
-					response.append(line);
+				if (stream == null) {
+					errorMsg = "Unable to read Telegram response";
+					return null;
 				}
 				
-				reader.close();
+				String response = readStream(stream);
 				
-				com.google.gson.JsonObject json = new com.google.gson.Gson().fromJson(response.toString(), com.google.gson.JsonObject.class);
+				JSONObject json = new JSONObject(response);
 				
-				if (json.get("ok").getAsBoolean()) {
-					String filePath = json.getAsJsonObject("result")
-					.get("file_path").getAsString();
-					
-					return "https://api.telegram.org/file/bot" + botToken + "/" + filePath;
+				if (!json.optBoolean("ok", false)) {
+					errorMsg = json.optString(
+					"description",
+					"Telegram getFile failed"
+					);
+					return null;
 				}
+				
+				JSONObject result = json.optJSONObject("result");
+				
+				if (result == null) {
+					errorMsg = "Missing file information";
+					return null;
+				}
+				
+				String filePath = result.optString("file_path", "");
+				
+				if (filePath.isEmpty()) {
+					errorMsg = "Telegram file_path missing";
+					return null;
+				}
+				
+				return "https://api.telegram.org/file/bot"
+				+ botToken + "/" + filePath;
 				
 			} catch (Exception e) {
-				e.printStackTrace();
+				errorMsg = "getFile error: " + e.toString();
+				return null;
+				
+			} finally {
+				if (conn != null) {
+					conn.disconnect();
+				}
 			}
-			
-			return null;
 		}
 		
 		private String getMimeType(String fileName) {
@@ -301,4 +367,4 @@ public class BotUploader {
 			return ".jpg";
 		}
 	}
-        }
+}
