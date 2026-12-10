@@ -1,7 +1,9 @@
 jdk:
   - openjdk17
+
 before_install:
+  - git config --global --add safe.directory /build
   - chmod +x gradlew
+
 install:
-  - ./gradlew assembleRelease publishReleasePublicationToMavenLocal
-  
+  - ./gradlew --no-daemon clean assembleRelease publishReleasePublicationToMavenLocal
