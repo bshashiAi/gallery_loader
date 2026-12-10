@@ -54,21 +54,20 @@ public class GalleryUploader {
 		uploader.photoIndex(index + 1, uriList.size());
 		
 		uploader.setUploadListener(new BotUploader.OnUploadListener() {
-			
 			@Override
 			public void onSuccess(String fileId, String path) {
-				if (fileId != null) {
+				if (fileId != null && !fileId.isEmpty()) {
 					uploadedFileIds.add(fileId);
 				}
 				
+				callback.onCurrentProgress(index + 1, uriList.size(), 100);
 				uploadOneByOne(uriList, index + 1, callback);
-				uploader.photoIndex(index + 1, uriList.size());
 			}
 			
 			@Override
 			public void onError(String error) {
+				android.util.Log.e("GalleryUploader", "Upload failed: " + error);
 				uploadOneByOne(uriList, index + 1, callback);
-				uploader.photoIndex(index + 1, uriList.size());
 			}
 			
 			@Override
